@@ -3,7 +3,7 @@ import {
   fmtSize, fmtTime, resultLength, sourceToResult, type Mode, type Options,
 } from './lib/audio';
 import {
-  canShareFiles, estimateBytes, render, saveBlob, shareFile, type Format,
+  Cancelled, canShareFiles, estimateBytes, render, saveBlob, shareFile, type Format,
 } from './lib/exporter';
 import { useAudioSource } from './hooks/useAudioSource';
 import { passthrough, usePlayer } from './hooks/usePlayer';
@@ -39,6 +39,7 @@ export function App() {
   const [status, setStatus] = useState<Status>({ text: '', kind: '' });
   const [shareReady, setShareReady] = useState(false);
   const pending = useRef<{ key: string; file: File } | null>(null);
+  const cancel = useRef(false);
   const [canShare] = useState(canShareFiles);
 
   const opts: Options = useMemo(
@@ -67,10 +68,12 @@ export function App() {
     setShareReady(false);
   }, [source]);
 
-  // Un réglage modifié invalide le fichier déjà encodé et prêt à partager.
+  // Un réglage modifié invalide le fichier déjà encodé et prêt à partager,
+  // et périme le message de la dernière exportation : il ne décrit plus l'état.
   useEffect(() => {
     pending.current = null;
     setShareReady(false);
+    setStatus({ text: '', kind: '' });
   }, [opts, fmt]);
 
   // Changer un réglage invalide l'aperçu du résultat déjà planifié — mais ne
@@ -186,11 +189,14 @@ export function App() {
       }
 
       player.stop();
+      cancel.current = false;
       setBusy(true);
       setProgress(0);
       setStatus({ text: '', kind: '' });
       try {
-        const { blob, ext, mime } = await render(source, opts, fmt, setProgress);
+        const { blob, ext, mime } = await render(
+          source, opts, fmt, setProgress, () => cancel.current,
+        );
         const filename = `${source.name}-coupe.${ext}`;
         if (kind === 'share') {
           const file = new File([blob], filename, { type: mime });
@@ -207,7 +213,8 @@ export function App() {
           setStatus({ text: `Enregistré · ${fmtSize(blob.size)} ✔`, kind: 'ok' });
         }
       } catch (e) {
-        setStatus({ text: `Impossible : ${(e as Error).message}`, kind: 'err' });
+        if (e instanceof Cancelled) setStatus({ text: 'Encodage annulé.', kind: '' });
+        else setStatus({ text: `Impossible : ${(e as Error).message}`, kind: 'err' });
       } finally {
         setBusy(false);
         setProgress(0);
@@ -217,20 +224,19 @@ export function App() {
   );
 
   const sizeLabel = source ? fmtSize(estimateBytes(resultSeconds, fmt, source.channelCount)) : '—';
-  const statusText = busy
-    ? `${fmt === 'wav' ? 'Préparation WAV' : 'Encodage MP3'}… ${Math.round(progress * 100)} %`
-    : status.text;
+  const busyLabel = fmt === 'wav' ? 'Préparation WAV' : 'Encodage MP3';
+  // Une sélection vide bloque l'export : on le dit, plutôt que de laisser un bouton mort.
+  const emptyText =
+    source && resultSeconds <= 0
+      ? mode === 'remove'
+        ? "Rien à exporter : tout le fichier est supprimé."
+        : "Rien à exporter : la sélection est vide."
+      : '';
+  const statusText = status.text || emptyText;
+  const statusKind = status.text ? status.kind : '';
 
   return (
     <div className="app">
-      <header className="top">
-        <div className="logo" aria-hidden="true">✂️</div>
-        <div style={{ minWidth: 0 }}>
-          <h1>Coupeur de sons</h1>
-          <p>Coupe ton audio, tout reste sur ton appareil</p>
-        </div>
-      </header>
-
       {!source ? (
         <Dropzone onFile={load} loading={loading} error={error} />
       ) : (
@@ -256,6 +262,7 @@ export function App() {
             mode={mode}
             cursor={cursor}
             playing={player.playing}
+            disabled={busy}
             getSourcePosition={player.getSourcePosition}
             onChange={onChangeBounds}
             onSeek={onSeek}
@@ -268,6 +275,7 @@ export function App() {
             mode={mode}
             resultSeconds={resultSeconds}
             sizeLabel={sizeLabel}
+            disabled={busy}
             onNudge={onNudge}
             onMode={setMode}
             onReset={onReset}
@@ -279,13 +287,14 @@ export function App() {
             fadeOut={fadeOut}
             fmt={fmt}
             allowWav={allowWav}
+            disabled={busy}
             onGain={setGain}
             onFadeIn={setFadeIn}
             onFadeOut={setFadeOut}
             onFmt={setFmt}
           />
 
-          <p className="foot">
+          <p className="hint">
             Lance <b>Original</b>, puis appuie sur <b>A</b> au début du passage et sur <b>B</b> à la
             fin. Ajuste ensuite avec les poignées ou les boutons ±.
           </p>
@@ -294,10 +303,13 @@ export function App() {
             tag={player.tag}
             start={start}
             end={end}
+            cursor={cursor}
+            getSourcePosition={player.getSourcePosition}
             busy={busy}
             progress={progress}
+            busyLabel={busyLabel}
             status={statusText}
-            statusKind={busy ? '' : status.kind}
+            statusKind={statusKind}
             canShare={canShare}
             shareReady={shareReady}
             disabled={!resultSeconds}
@@ -307,6 +319,7 @@ export function App() {
             onMarkB={onMarkB}
             onShare={() => void run('share')}
             onExport={() => void run('save')}
+            onCancel={() => { cancel.current = true; }}
           />
         </>
       )}

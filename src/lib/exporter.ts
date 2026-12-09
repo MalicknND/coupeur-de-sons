@@ -20,9 +20,18 @@ export function estimateBytes(seconds: number, fmt: Format, channels: number): n
   return (seconds * kbps * 1000) / 8;
 }
 
+/** Levée quand l'utilisateur interrompt l'encodage. */
+export class Cancelled extends Error {
+  constructor() {
+    super('encodage annulé');
+    this.name = 'Cancelled';
+  }
+}
+
 /**
  * Encodage MP3 par blocs : on ne copie jamais tout le fichier en mémoire.
  * lamejs est importé à la demande (puis mis en cache par le service worker).
+ * `shouldCancel` est consulté à chaque pause de rendu.
  */
 async function encodeMp3(
   src: Source,
@@ -30,6 +39,7 @@ async function encodeMp3(
   total: number,
   kbps: number,
   onProgress: (ratio: number) => void,
+  shouldCancel: () => boolean,
 ): Promise<Blob> {
   const { Mp3Encoder } = await import('@breezystack/lamejs');
   const nCh = Math.min(2, src.channels.length);
@@ -50,6 +60,7 @@ async function encodeMp3(
     if (performance.now() - last > 60) {
       onProgress(a / total);
       await new Promise((r) => setTimeout(r));
+      if (shouldCancel()) throw new Cancelled();
       last = performance.now();
     }
   }
@@ -64,6 +75,7 @@ export async function render(
   o: Options,
   fmt: Format,
   onProgress: (ratio: number) => void,
+  shouldCancel: () => boolean = () => false,
 ): Promise<Rendered> {
   const total = resultLength(src.channels[0].length, src.sr, o);
   if (!total) throw new Error('la sélection est vide');
@@ -72,7 +84,8 @@ export async function render(
     return { blob: new Blob([buf], { type: 'audio/wav' }), ext: 'wav', mime: 'audio/wav' };
   }
   const kbps = Number(fmt.split('-')[1]);
-  return { blob: await encodeMp3(src, o, total, kbps, onProgress), ext: 'mp3', mime: 'audio/mpeg' };
+  const blob = await encodeMp3(src, o, total, kbps, onProgress, shouldCancel);
+  return { blob, ext: 'mp3', mime: 'audio/mpeg' };
 }
 
 /* ---------- Sortie ---------- */

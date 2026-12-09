@@ -52,6 +52,24 @@ il part sous un sous-chemin, il faut construire avec `vite build --base=/le-chem
 Le partage de fichiers et l'installation PWA exigent **HTTPS** — ce que Vercel
 fournit d'office.
 
+## Design
+
+L'interface suit une régie fournie (tokens, états, forme d'onde). Les valeurs
+vivent dans `src/styles.css` sous forme de variables CSS : fond `#0B0D0E`,
+accent `#C8F73A`, poignée A `#3DD6F5`, poignée B `#FFA02B`. Aucune ombre, aucun
+dégradé ; la profondeur vient des surfaces et d'un filet 1 px.
+
+La forme d'onde est peinte sur un canvas en pixels CSS (`setTransform(dpr…)`),
+ce qui permet de respecter les cotes de la régie telles quelles : barres de 2 px
+espacées de 1, poignées de 3 px à drapeau 26 × 30 (A en haut, B en bas),
+préhension ±28 px, tête de lecture de 2 px avec liseré et point de rayon 5.
+Ordre de peinture imposé : fond, sélection, barres, tête de lecture, poignées.
+
+Les polices sont embarquées en latin / woff2 uniquement, via des `@font-face`
+écrits à la main dans `src/fonts.css`. Importer les feuilles de `@fontsource`
+aurait tiré le cyrillique, le grec, le vietnamien et des `.woff` de repli, soit
+environ 280 Ko inutiles dans le précache.
+
 ## Architecture
 
 ```
@@ -92,6 +110,8 @@ Un téléphone est sensiblement plus lent — à mesurer sur l'appareil.
 - Scénario A/B de bout en bout : lecture de l'original, A posé à 3,0 s, B à 7,1 s,
   lecture jamais interrompue entre les deux, résultat 4,1 s cohérent ; rattrapage de
   B avant A et de A après B ; arrêt de l'aperçu au changement de mode.
+- Interface refaite d'après la régie, comparée écran par écran aux maquettes :
+  accueil, édition, encodage en cours, sélection vide.
 - Hors ligne : service worker actif au scope `/coupeur-de-sons/`, 10 entrées en cache
   dont l'encodeur MP3. Page rechargée réseau coupé, import, découpe et export réussis
   (9,04 s à 128 kbps produits sans réseau).
@@ -105,3 +125,5 @@ Un téléphone est sensiblement plus lent — à mesurer sur l'appareil.
 - Installation PWA et rendu du partage dans WhatsApp non testés.
 - Temps d'encodage d'un fichier long sur mobile non mesuré.
 - Aucun déploiement Vercel effectué : les en-têtes de `vercel.json` ne sont pas vérifiés.
+- États non rejoués automatiquement : survol d'un fichier pendant le glisser-déposer,
+  fichier illisible, répétition au maintien des boutons ±.

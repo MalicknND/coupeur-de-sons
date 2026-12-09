@@ -1,25 +1,26 @@
+import { IconMerge, IconScissors, IconSpeed, IconSplit } from './Icons';
+
 const TOOLS = [
-  { id: 'trim', glyph: '✂️', label: 'Rogner', ready: true },
-  { id: 'split', glyph: '⎓', label: 'Diviser', ready: false },
-  { id: 'merge', glyph: '⧺', label: 'Fusionner', ready: false },
-  { id: 'speed', glyph: '⏩', label: 'Vitesse', ready: false },
+  { id: 'trim', Icon: IconScissors, label: 'Rogner', ready: true },
+  { id: 'split', Icon: IconSplit, label: 'Diviser', ready: false },
+  { id: 'merge', Icon: IconMerge, label: 'Fusionner', ready: false },
+  { id: 'speed', Icon: IconSpeed, label: 'Vitesse', ready: false },
 ] as const;
 
 export function Tools({ active }: { active: string }) {
   return (
     <div className="tools" role="tablist" aria-label="Outils">
-      {TOOLS.map((t) => (
+      {TOOLS.map(({ id, Icon, label, ready }) => (
         <button
-          key={t.id}
+          key={id}
           className="tool"
           role="tab"
-          aria-current={t.id === active}
-          aria-selected={t.id === active}
-          disabled={!t.ready}
-          title={t.ready ? t.label : 'Bientôt disponible'}
+          aria-selected={id === active}
+          disabled={!ready}
         >
-          <span className="g" aria-hidden="true">{t.glyph}</span>
-          {t.label}
+          <Icon />
+          {label}
+          {!ready && <span className="soon">bientôt</span>}
         </button>
       ))}
     </div>

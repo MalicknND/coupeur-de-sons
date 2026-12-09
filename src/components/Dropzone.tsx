@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { IconAlert, IconLock, IconMusic } from './Icons';
 
 interface Props {
   onFile: (file: File) => void;
@@ -7,6 +8,7 @@ interface Props {
 }
 
 const ACCEPT = 'audio/*,.mp3,.m4a,.wav,.ogg,.oga,.aac,.flac,.opus';
+const FORMATS = 'MP3, M4A, WAV, AAC, OGG, OPUS, FLAC';
 
 export function Dropzone({ onFile, loading, error }: Props) {
   const input = useRef<HTMLInputElement>(null);
@@ -34,15 +36,40 @@ export function Dropzone({ onFile, loading, error }: Props) {
     };
   }, [onFile]);
 
+  const cls = ['drop', over ? 'over' : '', error ? 'error' : ''].filter(Boolean).join(' ');
+
   return (
-    <div className={over ? 'drop over' : 'drop'}>
-      <div className="ico" aria-hidden="true">✂️</div>
-      <h2>{loading ? 'Décodage…' : 'Importe un fichier audio'}</h2>
-      <p>
-        {error
-          ? error
-          : 'MP3, M4A, WAV, OGG, FLAC… Choisis le début et la fin, écoute, puis exporte.'}
-      </p>
+    <div className="home">
+      <div>
+        <h1>Coupeur de sons</h1>
+        <p className="tagline">Extrais le bon passage, puis envoie-le.</p>
+      </div>
+
+      <div className={cls}>
+        <div className="ico">{error ? <IconAlert /> : <IconMusic />}</div>
+        {loading ? (
+          <>
+            <h2>Décodage…</h2>
+            <p>Un long fichier peut prendre un moment.</p>
+          </>
+        ) : error ? (
+          <>
+            <h2>Fichier illisible</h2>
+            <p>{error}</p>
+          </>
+        ) : over ? (
+          <>
+            <h2>Lâche pour importer</h2>
+            <p className="formats">{FORMATS}</p>
+          </>
+        ) : (
+          <>
+            <h2>Importe un fichier audio</h2>
+            <p className="formats">{FORMATS}</p>
+          </>
+        )}
+      </div>
+
       <input
         ref={input}
         type="file"
@@ -54,10 +81,10 @@ export function Dropzone({ onFile, loading, error }: Props) {
           if (f) onFile(f);
         }}
       />
-      <button className="btn primary" onClick={() => input.current?.click()} disabled={loading}>
-        {loading ? 'Patiente…' : 'Choisir un fichier'}
+      <button className="btn primary block" onClick={() => input.current?.click()} disabled={loading}>
+        {loading ? 'Patiente…' : error ? 'Choisir un autre fichier' : 'Choisir un fichier'}
       </button>
-      <span className="badge">🔒 Tout reste sur ton appareil</span>
+      <p className="privacy"><IconLock /> Tout reste sur ton appareil</p>
     </div>
   );
 }

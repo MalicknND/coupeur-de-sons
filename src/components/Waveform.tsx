@@ -1,9 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { computePeaks, fmtTime, type Mode } from '../lib/audio';
 
-const HANDLE_GRAB_PX = 28; // zone de préhension d'une poignée
-const DRAG_PX = 6; // au-delà, on crée une sélection ; en dessous, c'est un tap
+/* Valeurs imposées par la régie, en pixels CSS. */
+const BAR = 2;
+const GAP = 1;
+const HANDLE_W = 3;
+const FLAG_W = 26;
+const FLAG_H = 30;
+const GRAB_PX = 28;
+const DRAG_PX = 6; // en deçà, c'est un tap et non un glissé
 export const MIN_SEL = 0.05;
+
+const C = {
+  bg: '#0B0D0E',
+  kept: '#F5F7F8',
+  cut: '#55626A',
+  sel: '#12333D',
+  selRemove: '#3D1C22',
+  playhead: '#C8F73A',
+  a: '#3DD6F5',
+  b: '#FFA02B',
+  onHandle: '#0B0D0E',
+  disabled: '#6F7B81',
+};
 
 interface Props {
   channels: Float32Array[];
@@ -14,39 +33,44 @@ interface Props {
   /** Tête de lecture, en temps du fichier d'origine. */
   cursor: number | null;
   playing: boolean;
+  disabled: boolean;
   getSourcePosition: () => number | null;
   onChange: (start: number, end: number) => void;
   onSeek: (sourceSeconds: number) => void;
 }
 
-type Grab = { kind: 'handle'; which: 'start' | 'end' } | { kind: 'maybe'; downX: number; downT: number; moved: boolean };
+type Grab =
+  | { kind: 'handle'; which: 'start' | 'end' }
+  | { kind: 'maybe'; downX: number; downT: number; moved: boolean };
 
 export function Waveform({
-  channels, duration, start, end, mode, cursor, playing, getSourcePosition, onChange, onSeek,
+  channels, duration, start, end, mode, cursor, playing, disabled,
+  getSourcePosition, onChange, onSeek,
 }: Props) {
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [size, setSize] = useState({ w: 0, h: 0 });
+  const [box, setBox] = useState({ w: 0, h: 0, dpr: 1 });
   const grab = useRef<Grab | null>(null);
+  const [held, setHeld] = useState<'start' | 'end' | null>(null);
 
-  // Taille réelle en pixels de l'écran (netteté sur mobile).
   useEffect(() => {
-    const box = boxRef.current;
-    if (!box) return;
+    const el = boxRef.current;
+    if (!el) return;
     const apply = () => {
-      const r = box.getBoundingClientRect();
-      const dpr = window.devicePixelRatio || 1;
-      setSize({ w: Math.max(1, Math.round(r.width * dpr)), h: Math.max(1, Math.round(r.height * dpr)) });
+      const r = el.getBoundingClientRect();
+      setBox({ w: Math.round(r.width), h: Math.round(r.height), dpr: window.devicePixelRatio || 1 });
     };
     apply();
     const ro = new ResizeObserver(apply);
-    ro.observe(box);
+    ro.observe(el);
     return () => ro.disconnect();
   }, []);
 
+  /** Une crête par barre : largeur disponible / pas de 3 px. */
+  const bars = Math.max(1, Math.floor(box.w / (BAR + GAP)));
   const peaks = useMemo(
-    () => (size.w > 0 ? computePeaks(channels, size.w) : null),
-    [channels, size.w],
+    () => (box.w > 0 ? computePeaks(channels, bars) : null),
+    [channels, bars, box.w],
   );
 
   const draw = useCallback(() => {
@@ -55,143 +79,147 @@ export function Waveform({
     const g = canvas.getContext('2d');
     if (!g) return;
 
-    const W = size.w;
-    const H = size.h;
+    const { w: W, h: H, dpr } = box;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); // on dessine en pixels CSS
     const mid = H / 2;
     const xOf = (t: number) => (t / duration) * W;
     const sx = xOf(start);
     const ex = xOf(end);
     const removing = mode === 'remove';
 
-    g.clearRect(0, 0, W, H);
+    // 1. fond
+    g.fillStyle = C.bg;
+    g.fillRect(0, 0, W, H);
 
-    // bande de sélection
-    g.fillStyle = removing ? 'rgba(255,77,157,.16)' : 'rgba(47,123,255,.17)';
+    // 2. sélection
+    g.fillStyle = removing ? C.selRemove : C.sel;
     g.fillRect(sx, 0, ex - sx, H);
 
-    // barres
-    const keptGrad = g.createLinearGradient(0, 0, 0, H);
-    keptGrad.addColorStop(0, '#8ab9ff');
-    keptGrad.addColorStop(0.5, '#5f9bff');
-    keptGrad.addColorStop(1, '#8ab9ff');
-    for (let i = 0; i < W; i++) {
-      const inside = i >= sx && i <= ex;
+    // 3. barres — en mode « supprimer », les barres hors sélection sont les gardées
+    const half = mid - 10;
+    for (let i = 0; i < bars; i++) {
+      const x = i * (BAR + GAP);
+      const inside = x + BAR / 2 >= sx && x + BAR / 2 <= ex;
       const kept = removing ? !inside : inside;
-      g.fillStyle = kept ? keptGrad : 'rgba(255,255,255,.14)';
-      const top = mid - peaks[2 * i + 1] * mid * 0.94;
-      const bot = mid - peaks[2 * i] * mid * 0.94;
-      g.fillRect(i, top, 1, Math.max(1, bot - top));
+      g.fillStyle = disabled ? C.cut : kept ? C.kept : C.cut;
+      const top = mid - peaks[2 * i + 1] * half;
+      const bot = mid - peaks[2 * i] * half;
+      g.fillRect(x, top, BAR, Math.max(1, bot - top));
     }
 
-    // axe central
-    g.fillStyle = 'rgba(255,255,255,.07)';
-    g.fillRect(0, mid, W, 1);
-
-    // tête de lecture (déjà en temps source)
+    // 4. tête de lecture : trait 2 px, liseré 1 px couleur du fond, point rayon 5
     const pos = (playing ? getSourcePosition() : null) ?? cursor;
     if (pos != null) {
       const x = Math.round(xOf(pos));
-      g.fillStyle = 'rgba(255,255,255,.9)';
+      g.fillStyle = C.bg;
+      g.fillRect(x - 2, 0, 4, H);
+      g.fillStyle = C.playhead;
       g.fillRect(x - 1, 0, 2, H);
       g.beginPath();
-      g.arc(x, 5, 4, 0, Math.PI * 2);
+      g.arc(x, mid, 5, 0, Math.PI * 2);
       g.fill();
     }
 
-    // poignées : le rond reste entièrement visible même aux extrémités
-    const hw = Math.max(3, Math.round(W / 220));
-    const r = hw * 2.7;
-    const handles: Array<[number, string]> = [[sx, '#2f7bff'], [ex, '#7c3aed']];
-    for (const [x, color] of handles) {
-      const cx = Math.max(r, Math.min(W - r, x));
-      g.fillStyle = color;
-      g.fillRect(x - hw / 2, 0, hw, H);
-      g.beginPath();
-      g.arc(cx, mid, r, 0, Math.PI * 2);
-      g.fill();
-      g.fillStyle = 'rgba(255,255,255,.95)';
-      g.fillRect(cx - hw * 0.85, mid - hw * 1.2, hw * 0.5, hw * 2.4);
-      g.fillRect(cx + hw * 0.35, mid - hw * 1.2, hw * 0.5, hw * 2.4);
-    }
-  }, [peaks, size.w, size.h, duration, start, end, mode, cursor, playing, getSourcePosition]);
+    // 5. poignées : trait 3 px, drapeau 26 × 30, A en haut, B en bas
+    const handle = (x: number, color: string, letter: string, top: boolean, active: boolean) => {
+      g.fillStyle = disabled ? C.disabled : color;
+      const hx = Math.max(0, Math.min(W - HANDLE_W, x - HANDLE_W / 2));
+      g.fillRect(hx, 0, HANDLE_W, H);
+      // le drapeau regarde vers l'intérieur de la sélection, sans sortir du cadre
+      let fx = top ? hx : hx + HANDLE_W - FLAG_W;
+      fx = Math.max(0, Math.min(W - FLAG_W, fx));
+      const fy = top ? 0 : H - FLAG_H;
+      g.fillRect(fx, fy, FLAG_W, FLAG_H);
+      if (active) {
+        g.strokeStyle = C.kept;
+        g.lineWidth = 2;
+        g.strokeRect(fx + 1, fy + (top ? 1 : -1), FLAG_W - 2, FLAG_H);
+      }
+      g.fillStyle = disabled ? C.bg : C.onHandle;
+      g.font = `700 15px 'IBM Plex Sans Variable', system-ui, sans-serif`;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(letter, fx + FLAG_W / 2, fy + FLAG_H / 2 + 1);
+    };
+    handle(sx, C.a, 'A', true, held === 'start');
+    handle(ex, C.b, 'B', false, held === 'end');
+  }, [peaks, bars, box, duration, start, end, mode, cursor, playing, disabled, held, getSourcePosition]);
 
-  // redessin sur changement d'état
   useEffect(() => { draw(); }, [draw]);
 
-  // boucle d'animation uniquement pendant la lecture
   useEffect(() => {
     if (!playing) return;
     let raf = 0;
-    const loop = () => {
-      draw();
-      raf = requestAnimationFrame(loop);
-    };
+    const loop = () => { draw(); raf = requestAnimationFrame(loop); };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
   }, [playing, draw]);
 
   /* ---------- Interaction ---------- */
   const timeAt = (clientX: number) => {
-    const box = boxRef.current;
-    if (!box) return 0;
-    const r = box.getBoundingClientRect();
+    const el = boxRef.current;
+    if (!el) return 0;
+    const r = el.getBoundingClientRect();
     return Math.max(0, Math.min(duration, ((clientX - r.left) / r.width) * duration));
   };
-  const pxPerSec = () => {
-    const box = boxRef.current;
-    return box ? box.getBoundingClientRect().width / duration : 1;
-  };
+  const pxPerSec = () => (box.w > 0 ? box.w / duration : 1);
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (disabled) return;
     const t = timeAt(e.clientX);
     const k = pxPerSec();
-    const dStart = Math.abs(t - start) * k;
-    const dEnd = Math.abs(t - end) * k;
+    const dA = Math.abs(t - start) * k;
+    const dB = Math.abs(t - end) * k;
     e.currentTarget.setPointerCapture(e.pointerId);
-    if (Math.min(dStart, dEnd) <= HANDLE_GRAB_PX) {
-      grab.current = { kind: 'handle', which: dStart <= dEnd ? 'start' : 'end' };
+    if (Math.min(dA, dB) <= GRAB_PX) {
+      const which = dA <= dB ? 'start' : 'end';
+      grab.current = { kind: 'handle', which };
+      setHeld(which);
     } else {
       grab.current = { kind: 'maybe', downX: e.clientX, downT: t, moved: false };
     }
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const g = grab.current;
-    if (!g) return;
+    const gr = grab.current;
+    if (!gr) return;
     const t = timeAt(e.clientX);
-    if (g.kind === 'handle') {
-      if (g.which === 'start') onChange(Math.max(0, Math.min(t, end - MIN_SEL)), end);
+    if (gr.kind === 'handle') {
+      if (gr.which === 'start') onChange(Math.max(0, Math.min(t, end - MIN_SEL)), end);
       else onChange(start, Math.min(duration, Math.max(t, start + MIN_SEL)));
       return;
     }
-    if (!g.moved && Math.abs(e.clientX - g.downX) < DRAG_PX) return;
-    g.moved = true; // glissé dans le vide : on crée une nouvelle sélection
-    const a = Math.min(g.downT, t);
-    const b = Math.max(g.downT, t);
-    onChange(a, Math.max(b, a + MIN_SEL));
+    if (!gr.moved && Math.abs(e.clientX - gr.downX) < DRAG_PX) return;
+    gr.moved = true; // glissé dans le vide : nouvelle sélection
+    const a = Math.min(gr.downT, t);
+    const z = Math.max(gr.downT, t);
+    onChange(a, Math.max(z, a + MIN_SEL));
   };
 
-  const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    const g = grab.current;
+  const release = (e: React.PointerEvent<HTMLDivElement>) => {
+    const gr = grab.current;
     grab.current = null;
-    if (g && g.kind === 'maybe' && !g.moved) {
-      onSeek(timeAt(e.clientX));
-    }
+    setHeld(null);
+    if (gr && gr.kind === 'maybe' && !gr.moved) onSeek(timeAt(e.clientX));
   };
 
   return (
-    <div className="card wave-card">
+    <div className="wave-card">
       <div
         ref={boxRef}
         className="wave"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerCancel={() => { grab.current = null; }}
+        onPointerUp={release}
+        onPointerCancel={() => { grab.current = null; setHeld(null); }}
         role="application"
-        aria-label="Forme d'onde : glisse les poignées pour choisir le début et la fin, touche pour placer la lecture"
+        aria-label="Forme d'onde : glisse les poignées A et B, touche pour placer la lecture"
       >
-        <canvas ref={canvasRef} width={size.w} height={size.h} />
+        <canvas
+          ref={canvasRef}
+          width={Math.round(box.w * box.dpr)}
+          height={Math.round(box.h * box.dpr)}
+        />
       </div>
       <div className="ruler">
         <span>0:00.0</span>
