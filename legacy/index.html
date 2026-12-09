@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Coupeur de sons</title>
+<meta name="claude:search" content="Coupeur de sons : un éditeur audio qui tourne dans le navigateur. On importe un fichier audio, on règle le début et la fin sur la forme d'onde, on écoute l'aperçu puis on exporte en MP3 ou WAV. Interface sombre pour mobile, façon application de découpe de musique, installable comme PWA.">
+<meta name="theme-color" content="#070b1f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Coupeur">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/icon-192.png" type="image/png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>Coupeur de sons</h1>
+    <p>Modifie l'audio à ta façon</p>
+  </header>
+
+  <input id="file" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac,.flac" hidden>
+
+  <section id="empty" class="drop">
+    <div class="ico">✂️</div>
+    <strong>Importe un fichier audio</strong>
+    <p>MP3, M4A, WAV, OGG… Rien n'est envoyé : tout reste sur ton appareil.</p>
+    <button id="pick" class="primary">Choisir un fichier</button>
+  </section>
+
+  <section id="editor" class="hidden">
+    <div class="file-row">
+      <div style="min-width:0">
+        <div class="name" id="fname">—</div>
+        <div class="dur" id="fdur">—</div>
+      </div>
+      <button id="change">Changer</button>
+    </div>
+
+    <div class="wave" id="wave"><canvas id="canvas"></canvas></div>
+
+    <div class="times">
+      <div class="t">
+        <label>Début</label>
+        <div class="row">
+          <output id="outStart">0:00.0</output>
+          <div class="nudge"><button data-n="start" data-d="-0.1">−</button><button data-n="start" data-d="0.1">+</button></div>
+        </div>
+      </div>
+      <div class="t">
+        <label>Fin</label>
+        <div class="row">
+          <output id="outEnd">0:00.0</output>
+          <div class="nudge"><button data-n="end" data-d="-0.1">−</button><button data-n="end" data-d="0.1">+</button></div>
+        </div>
+      </div>
+    </div>
+    <p class="summary">Durée du résultat : <b id="resDur">—</b></p>
+
+    <input id="seek" class="seek" type="range" min="0" max="1000" value="0" aria-label="Position de lecture">
+
+    <div class="seg" id="mode">
+      <button data-mode="keep" class="on">Garder la sélection</button>
+      <button data-mode="remove">Supprimer la sélection</button>
+    </div>
+
+    <div class="opts">
+      <label class="opt"><span>Volume</span><input id="gain" type="range" min="0" max="200" value="100"><output id="gainOut">100 %</output></label>
+      <label class="opt"><span>Fondu en entrée (1 s)</span><input id="fadeIn" type="checkbox"></label>
+      <label class="opt"><span>Fondu en sortie (1 s)</span><input id="fadeOut" type="checkbox"></label>
+    </div>
+
+    <div class="opts">
+      <label class="opt"><span>Format d'export</span>
+        <select id="fmt">
+          <option value="mp3-128" selected>MP3 128 kbps</option>
+          <option value="mp3-192">MP3 192 kbps</option>
+          <option value="mp3-320">MP3 320 kbps</option>
+          <option value="wav">WAV (fichiers courts)</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="actions">
+      <button id="playStart">▶ Écouter</button>
+      <button id="playEnd">⏭ Fin (10 s)</button>
+      <button id="share" class="primary hidden">Partager (WhatsApp…)</button>
+      <button id="export" class="primary">Enregistrer le fichier</button>
+    </div>
+    <p class="summary hint">« Écouter » joue tout le résultat. Déplace le curseur pour reprendre à un autre endroit.</p>
+    <div class="toast" id="toast" role="status"></div>
+  </section>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.min.js"></script>
+<script src="audio.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
