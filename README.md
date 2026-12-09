@@ -37,22 +37,20 @@ résultat, lui, s'arrête dès qu'un réglage change, puisqu'il devient caduc.
 
 ## Déployer
 
-Le déploiement est automatique : chaque push sur `main` déclenche
-`.github/workflows/deploy.yml`, qui installe, lance les tests, construit et publie
-sur GitHub Pages.
+Hébergé sur **Vercel**. Le projet est un site statique : Vercel détecte Vite tout
+seul (build `npm run build`, sortie `dist/`), il n'y a rien à configurer.
 
-Une seule chose à faire une fois, dans le dépôt :
-**Settings → Pages → Source : GitHub Actions**.
+`vercel.json` ne fixe que les en-têtes de cache :
 
-Le site vit sous `/coupeur-de-sons/`, d'où le script dédié :
+- `sw.js` et le manifeste en `max-age=0, must-revalidate`, sinon une version mise en
+  cache empêche la PWA de se mettre à jour ;
+- `assets/*` en `immutable`, les noms étant déjà hachés par Vite.
 
-```bash
-npm run build:pages    # tsc --noEmit && vite build --base=/coupeur-de-sons/
-```
+Le site est servi à la racine du domaine, donc pas de `--base` à passer. Si un jour
+il part sous un sous-chemin, il faut construire avec `vite build --base=/le-chemin/`.
 
-Si tu renommes le dépôt, change ce `--base`, sinon les fichiers sont cherchés à la racine.
-
-Le partage de fichiers et l'installation PWA exigent **HTTPS** (ou `localhost`).
+Le partage de fichiers et l'installation PWA exigent **HTTPS** — ce que Vercel
+fournit d'office.
 
 ## Architecture
 
@@ -94,8 +92,6 @@ Un téléphone est sensiblement plus lent — à mesurer sur l'appareil.
 - Scénario A/B de bout en bout : lecture de l'original, A posé à 3,0 s, B à 7,1 s,
   lecture jamais interrompue entre les deux, résultat 4,1 s cohérent ; rattrapage de
   B avant A et de A après B ; arrêt de l'aperçu au changement de mode.
-- Build sous-chemin servi sur `/coupeur-de-sons/` : scénario complet rejoué dessus,
-  chemins des assets, du manifeste et du service worker corrects.
 - Hors ligne : service worker actif au scope `/coupeur-de-sons/`, 10 entrées en cache
   dont l'encodeur MP3. Page rechargée réseau coupé, import, découpe et export réussis
   (9,04 s à 128 kbps produits sans réseau).
@@ -108,4 +104,4 @@ Un téléphone est sensiblement plus lent — à mesurer sur l'appareil.
 - Aucun test sur un vrai téléphone, ni sur Safari / iOS.
 - Installation PWA et rendu du partage dans WhatsApp non testés.
 - Temps d'encodage d'un fichier long sur mobile non mesuré.
-- Le workflow GitHub Pages n'a jamais été exécuté : vérifié localement, pas sur CI.
+- Aucun déploiement Vercel effectué : les en-têtes de `vercel.json` ne sont pas vérifiés.
