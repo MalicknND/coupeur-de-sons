@@ -18,12 +18,14 @@ interface Graph {
  * dix secondes. Volume et fondus passent par un GainNode piloté image par
  * image, et le mode « supprimer » saute la zone coupée pendant la lecture.
  */
-export function usePlayer(url: string | null, duration: number, o: Options) {
+export function usePlayer(url: string | null, duration: number, o: Options, loop: boolean) {
   const [tag, setTag] = useState<PlayTag | null>(null);
   const graph = useRef<Graph | null>(null);
   const raf = useRef(0);
   const opts = useRef(o);
   opts.current = o;
+  const looping = useRef(loop);
+  looping.current = loop;
   const mode = useRef<PlayTag>('source');
 
   // Un nouveau fichier : on repart d'un élément neuf.
@@ -75,18 +77,37 @@ export function usePlayer(url: string | null, duration: number, o: Options) {
     const op = opts.current;
     const el = g.el;
 
-    if (mode.current === 'result') {
+    if (mode.current === 'source') {
+      g.gain.gain.value = 1;
+      // Les deux repères posés : on reboucle sur le passage.
+      if (looping.current) {
+        if (el.currentTime >= op.end - 0.01 || el.currentTime < op.start - 0.05) {
+          el.currentTime = op.start;
+        }
+      }
+      raf.current = requestAnimationFrame(watch);
+      return;
+    }
+
+    {
       const { start, end } = op;
+      const total = resultSecondsOf(op);
       if (op.mode === 'keep') {
-        if (el.currentTime >= end - 0.01) { stop(); return; }
+        if (el.currentTime >= end - 0.01) {
+          if (looping.current) el.currentTime = start;
+          else { stop(); return; }
+        }
       } else {
         // On ne lit pas la zone supprimée : on la saute.
         if (el.currentTime >= start - 0.01 && el.currentTime < end - 0.01) {
-          if (end >= duration - 0.01) { stop(); return; }
-          el.currentTime = end;
+          if (end >= duration - 0.01) {
+            if (looping.current) el.currentTime = 0;
+            else { stop(); return; }
+          } else {
+            el.currentTime = end;
+          }
         }
       }
-      const total = resultSecondsOf(op);
       const r = sourceToResult(el.currentTime, start, end, op.mode);
       let f = op.gain ?? 1;
       const fi = op.fadeIn ?? 0;
@@ -94,8 +115,6 @@ export function usePlayer(url: string | null, duration: number, o: Options) {
       if (fi > 0 && r < fi) f *= r / fi;
       if (fo > 0 && r > total - fo) f *= Math.max(0, (total - r) / fo);
       g.gain.gain.value = f;
-    } else {
-      g.gain.gain.value = 1;
     }
     raf.current = requestAnimationFrame(watch);
   }, [duration, stop]);
@@ -114,6 +133,8 @@ export function usePlayer(url: string | null, duration: number, o: Options) {
         if (total <= 0) return;
         const r = from >= total - 0.05 ? 0 : Math.max(0, from);
         at = resultToSource(r, op.start, op.end, op.mode);
+      } else if (looping.current) {
+        at = from >= op.end - 0.05 || from < op.start ? op.start : from;
       } else {
         at = from >= duration - 0.05 ? 0 : Math.max(0, from);
       }

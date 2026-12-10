@@ -2,8 +2,10 @@ import { useCallback, useRef, useState } from 'react';
 import { fmtTime } from '../lib/audio';
 import { getAudioContext } from '../lib/ctx';
 import { estimatePcmBytes, maxDurationSeconds, PCM_BUDGET_BYTES, probeDuration } from '../lib/probe';
+import { indexMp3 } from '../lib/mp3';
 import {
-  computeFilePeaks, makePeakContext, makeReader, PEAK_BINS, type PcmReader,
+  computeFilePeaks, createBufferReader, createMp3Reader, makePeakContext, PEAK_BINS,
+  type PcmReader,
 } from '../lib/source';
 
 /** Tranche décodée d'un coup pendant le calcul des crêtes. */
@@ -54,31 +56,35 @@ export function useAudioSource() {
       }
 
       const bytes = new Uint8Array(await file.arrayBuffer());
-      const peakCtx = makePeakContext(ctx);
-      const { reader, index } = await makeReader(bytes, peakCtx, duration);
+      const index = indexMp3(bytes);
 
-      // Sans découpe possible, tout le fichier est décodé d'un coup : on
-      // refuse au-delà du budget plutôt que de laisser tomber l'onglet.
-      if (!reader.ranged && estimatePcmBytes(duration, reader.sampleRate, reader.channels)
-          > PCM_BUDGET_BYTES) {
-        const go = (estimatePcmBytes(duration, reader.sampleRate, reader.channels) / 1024 ** 3)
-          .toFixed(1).replace('.', ',');
-        setError(
-          `Ce format ne peut être décodé que d'un seul tenant : ${go} Go pour `
-          + `${fmtTime(duration)}, ce que l'appareil ne tiendra pas. `
-          + `Limite pour ce format : ${fmtTime(maxDurationSeconds(reader.sampleRate))}. `
-          + `En MP3, la durée n'est pas limitée.`,
-        );
-        setSource(null);
-        return;
+      let reader: PcmReader;
+      let peaks: Float32Array;
+
+      if (index) {
+        // Les crêtes se calculent à bas taux, tranche par tranche ; l'export
+        // veut le taux normal. Deux lecteurs, deux contextes, jamais mélangés.
+        const peakReader = createMp3Reader(bytes, index, makePeakContext(ctx), duration);
+        peaks = await computeFilePeaks(peakReader, PEAK_BINS, PEAK_CHUNK_S, setProgress);
+        reader = createMp3Reader(bytes, index, ctx, duration);
+      } else {
+        // Format non découpable : un seul décodage, au taux normal, qui sert
+        // aux crêtes comme à l'export. D'où le plafond.
+        if (estimatePcmBytes(duration, ctx.sampleRate) > PCM_BUDGET_BYTES) {
+          const go = (estimatePcmBytes(duration, ctx.sampleRate) / 1024 ** 3)
+            .toFixed(1).replace('.', ',');
+          setError(
+            `Ce format ne peut être décodé que d'un seul tenant : ${go} Go pour `
+            + `${fmtTime(duration)}, ce que l'appareil ne tiendra pas. `
+            + `Limite pour ce format : ${fmtTime(maxDurationSeconds(ctx.sampleRate))}. `
+            + `En MP3, la durée n'est pas limitée.`,
+          );
+          setSource(null);
+          return;
+        }
+        reader = await createBufferReader(bytes, ctx);
+        peaks = await computeFilePeaks(reader, PEAK_BINS, PEAK_CHUNK_S, setProgress);
       }
-
-      const peaks = await computeFilePeaks(reader, PEAK_BINS, PEAK_CHUNK_S, setProgress);
-
-      // Les crêtes sont calculées à bas taux ; l'export, lui, veut le taux normal.
-      const exportReader = index
-        ? (await makeReader(bytes, ctx, duration)).reader
-        : reader;
 
       const url = URL.createObjectURL(file);
       urlRef.current = url;
@@ -86,10 +92,10 @@ export function useAudioSource() {
         url,
         duration,
         peaks,
-        reader: exportReader,
+        reader,
         sampleRate: index ? index.sampleRate : reader.sampleRate,
-        channelCount: index ? index.channels : reader.channels,
-        ranged: exportReader.ranged,
+        channelCount: reader.channels,
+        ranged: reader.ranged,
         name: file.name.replace(/\.[^.]+$/, '') || 'audio',
         fileName: file.name,
       });

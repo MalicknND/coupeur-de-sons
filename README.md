@@ -27,6 +27,15 @@ Inspiré de tc.audio, adapté à la découpe plutôt qu'à la répétition.
 2. **A** pose le début du passage à la position de lecture, **B** la fin.
 3. **▶ Résultat** vérifie la coupe ; les poignées et les boutons ± affinent.
 
+A et B sont des interrupteurs : un second appui retire le repère et la borne
+revient à son défaut — A à zéro, B à la fin du fichier. Retirer B, c'est donc
+écouter de A jusqu'au bout. Déplacer une poignée ou toucher les boutons ±
+vaut pose du repère, le geste étant explicite.
+
+**Les deux repères posés, le passage tourne en boucle**, ce qui permet de
+vérifier la coupe avant d'exporter. En mode « supprimer », c'est le résultat
+entier qui reboucle, pas la zone retirée.
+
 Deux règles de robustesse : poser A après B repousse B à la fin du fichier, poser
 B avant A ramène A à zéro — aucun geste n'est refusé. Les positions sont arrondies
 au dixième de seconde, comme l'affichage et les boutons ±, pour que
@@ -151,7 +160,10 @@ Un téléphone est sensiblement plus lent — à mesurer sur l'appareil.
 - Justesse de l'export découpé, par corrélation contre l'original : **1,0000**
   en mode garder, et de part et d'autre du raccord en mode supprimer. Les
   ±25 ms résiduels sont le remplissage de trame inhérent à l'encodage MP3.
-- Chemin de repli (WAV, sans découpe) : scénario A/B complet et hors ligne.
+- Chemin de repli (WAV, sans découpe) : scénario A/B complet et hors ligne,
+  export bien rendu à 44,1 kHz et non au taux du contexte des crêtes.
+- Repères et boucle : départ non posés, pose pendant la lecture, 4 retours à A
+  relevés sur 60 mesures, retrait de B qui laisse la lecture filer au-delà.
 - Interface refaite d'après la régie, comparée écran par écran aux maquettes :
   accueil, édition, encodage en cours, sélection vide.
 - Hors ligne : service worker actif au scope `/coupeur-de-sons/`, 10 entrées en cache

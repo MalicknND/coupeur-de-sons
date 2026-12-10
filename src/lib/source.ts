@@ -1,4 +1,4 @@
-import { decodeDelay, indexMp3, sliceRange, type Mp3Index } from './mp3';
+import { decodeDelay, sliceRange, type Mp3Index } from './mp3';
 
 /**
  * Accès au PCM d'un fichier par plage de temps.
@@ -106,31 +106,38 @@ class BufferReader implements PcmReader {
 
 /* ---------- Construction ---------- */
 
-export interface ReaderResult {
-  reader: PcmReader;
-  /** Renseigné quand le fichier est un MP3 indexable. */
-  index: Mp3Index | null;
+/**
+ * Lecteur par découpe, pour un MP3 indexé. Rien n'est décodé ici : chaque
+ * plage le sera à la demande, dans le contexte fourni.
+ *
+ * Le contexte décide du taux rendu : un contexte basse définition pour les
+ * crêtes, le contexte normal pour l'export. Ne jamais confondre les deux —
+ * exporter depuis le lecteur des crêtes donnerait un son à 4 kHz.
+ */
+export function createMp3Reader(
+  bytes: Uint8Array,
+  idx: Mp3Index,
+  ctx: BaseAudioContext,
+  duration: number,
+): PcmReader {
+  return new Mp3Reader(bytes, idx, ctx, Math.min(duration, idx.duration));
 }
 
 /**
- * Construit un lecteur. Si le fichier est un MP3 lisible, on n'en décode rien
- * ici : seul l'index est bâti, et chaque plage sera décodée à la demande.
+ * Lecteur sur tampon, pour les formats qu'on ne sait pas découper. Le fichier
+ * est décodé d'un seul tenant, donc toujours dans le contexte normal : c'est
+ * ce même PCM qui servira à l'export.
  */
-export async function makeReader(
+export async function createBufferReader(
   bytes: Uint8Array,
   ctx: BaseAudioContext,
-  duration: number,
-): Promise<ReaderResult> {
-  const idx = indexMp3(bytes);
-  if (idx) {
-    return { reader: new Mp3Reader(bytes, idx, ctx, Math.min(duration, idx.duration)), index: idx };
-  }
+): Promise<PcmReader> {
   const copy = new Uint8Array(bytes.length);
   copy.set(bytes);
   const buf = await ctx.decodeAudioData(copy.buffer);
   const data: Float32Array[] = [];
   for (let c = 0; c < buf.numberOfChannels; c++) data.push(buf.getChannelData(c));
-  return { reader: new BufferReader(data, buf.sampleRate), index: null };
+  return new BufferReader(data, buf.sampleRate);
 }
 
 /* ---------- Crêtes ---------- */

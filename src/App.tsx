@@ -31,6 +31,10 @@ export function App() {
   const [fmt, setFmt] = useState<Format>('mp3-128');
 
   /** Tête de lecture, en temps du fichier d'origine. */
+  // Repères posés explicitement. Non posé, A vaut 0 et B la fin du fichier :
+  // c'est ce qui distingue « je n'ai rien choisi » de « j'ai choisi le début ».
+  const [aSet, setASet] = useState(false);
+  const [bSet, setBSet] = useState(false);
   const [cursor, setCursor] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -50,7 +54,9 @@ export function App() {
     [start, end, mode, fadeIn, fadeOut, gain],
   );
 
-  const player = usePlayer(source?.url ?? null, source?.duration ?? 0, opts);
+  // Les deux repères posés : le passage tourne en boucle.
+  const loop = aSet && bSet;
+  const player = usePlayer(source?.url ?? null, source?.duration ?? 0, opts, loop);
   const resultSeconds = source
     ? (mode === 'remove' ? source.duration - (end - start) : end - start)
     : 0;
@@ -60,6 +66,8 @@ export function App() {
     if (!source) return;
     setStart(0);
     setEnd(source.duration);
+    setASet(false);
+    setBSet(false);
     setCursor(null);
     setStatus({ text: '', kind: '' });
     pending.current = null;
@@ -122,32 +130,65 @@ export function App() {
     [player, cursor],
   );
 
+  // Second appui : le repère est retiré, et la borne revient à son défaut.
   const onMarkA = useCallback(() => {
     if (!source) return;
+    if (aSet) {
+      setASet(false);
+      setStart(0);
+      return;
+    }
     const t = Math.max(0, Math.min(markAt(), source.duration - MIN_SEL));
     setStart(t);
+    setASet(true);
     // A posé après B : on repousse B à la fin plutôt que de refuser le geste.
-    setEnd((e) => (e <= t + MIN_SEL ? source.duration : e));
-  }, [source, markAt]);
+    setEnd((e) => {
+      if (e > t + MIN_SEL) return e;
+      setBSet(false);
+      return source.duration;
+    });
+  }, [source, aSet, markAt]);
 
   const onMarkB = useCallback(() => {
     if (!source) return;
+    if (bSet) {
+      setBSet(false);
+      setEnd(source.duration);
+      return;
+    }
     const t = Math.min(source.duration, Math.max(markAt(), MIN_SEL));
     setEnd(t);
-    setStart((s) => (s >= t - MIN_SEL ? 0 : s));
-  }, [source, markAt]);
+    setBSet(true);
+    setStart((s) => {
+      if (s < t - MIN_SEL) return s;
+      setASet(false);
+      return 0;
+    });
+  }, [source, bSet, markAt]);
 
   /* ---------- Sélection ---------- */
+  // Déplacer une poignée vaut pose du repère : le geste est explicite.
   const onChangeBounds = useCallback((s: number, e: number) => {
-    setStart(s);
-    setEnd(e);
+    setStart((prev) => {
+      if (prev !== s) setASet(true);
+      return s;
+    });
+    setEnd((prev) => {
+      if (prev !== e) setBSet(true);
+      return e;
+    });
   }, []);
 
   const onNudge = useCallback(
     (which: 'start' | 'end', delta: number) => {
       if (!source) return;
-      if (which === 'start') setStart((s) => Math.max(0, Math.min(s + delta, end - MIN_SEL)));
-      else setEnd((e) => Math.min(source.duration, Math.max(e + delta, start + MIN_SEL)));
+      if (which === 'start') {
+        setASet(true);
+        setStart((s) => Math.max(0, Math.min(s + delta, end - MIN_SEL)));
+      } else {
+        setBSet(true);
+        setEnd((e) => Math.min(source.duration, Math.max(e + delta, start + MIN_SEL)));
+      }
     },
     [source, start, end],
   );
@@ -156,6 +197,8 @@ export function App() {
     if (!source) return;
     setStart(0);
     setEnd(source.duration);
+    setASet(false);
+    setBSet(false);
   }, [source]);
 
   /* ---------- Export ---------- */
@@ -300,6 +343,9 @@ export function App() {
             tag={player.tag}
             start={start}
             end={end}
+            aSet={aSet}
+            bSet={bSet}
+            loop={loop}
             cursor={cursor}
             getSourcePosition={player.getSourcePosition}
             busy={busy}

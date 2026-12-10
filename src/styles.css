@@ -342,6 +342,10 @@ input[type='range']::-moz-range-thumb {
   font-size: 13px; font-weight: 600; color: var(--text-muted);
 }
 .position span { font-family: var(--font-num); }
+.position.loop {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  color: var(--accent);
+}
 
 .marks { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .mark {
@@ -366,6 +370,19 @@ input[type='range']::-moz-range-thumb {
 /* Pressé : fond vidé, 120 ms */
 .mark.a:active:not(:disabled) { background: transparent; border-color: var(--handle-a); color: var(--handle-a); }
 .mark.b:active:not(:disabled) { background: transparent; border-color: var(--handle-b); color: var(--handle-b); }
+/* Repère non posé : contour seul, en attente du geste. */
+.mark.off { background: transparent; }
+.mark.a.off { border-color: var(--handle-a); color: var(--handle-a); }
+.mark.b.off { border-color: var(--handle-b); color: var(--handle-b); }
+.mark.off span { color: var(--text-muted); }
+.mark.off em { color: var(--text-muted); }
+.mark.a.off:active:not(:disabled) { background: var(--handle-a); color: var(--on-handle); }
+.mark.b.off:active:not(:disabled) { background: var(--handle-b); color: var(--on-handle); }
+.mark.a.off:active:not(:disabled) span,
+.mark.a.off:active:not(:disabled) em,
+.mark.b.off:active:not(:disabled) span,
+.mark.b.off:active:not(:disabled) em { color: var(--on-handle); }
+
 .mark:disabled {
   background: transparent;
   color: var(--disabled);

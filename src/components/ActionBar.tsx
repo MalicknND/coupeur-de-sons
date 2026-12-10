@@ -7,6 +7,9 @@ interface Props {
   tag: PlayTag | null;
   start: number;
   end: number;
+  aSet: boolean;
+  bSet: boolean;
+  loop: boolean;
   cursor: number | null;
   getSourcePosition: () => number | null;
   busy: boolean;
@@ -27,7 +30,7 @@ interface Props {
 }
 
 export function ActionBar({
-  tag, start, end, cursor, getSourcePosition, busy, progress, busyLabel,
+  tag, start, end, aSet, bSet, loop, cursor, getSourcePosition, busy, progress, busyLabel,
   status, statusKind, canShare, shareReady, disabled,
   onPlaySource, onPlayResult, onMarkA, onMarkB, onShare, onExport, onCancel,
 }: Props) {
@@ -48,18 +51,33 @@ export function ActionBar({
       ) : status ? (
         <p className={`status ${statusKind}`} role="status">{status}</p>
       ) : (
-        <Position playing={tag !== null} getSourcePosition={getSourcePosition} cursor={cursor} />
+        <Position
+          playing={tag !== null}
+          getSourcePosition={getSourcePosition}
+          cursor={cursor}
+          loop={loop}
+        />
       )}
 
       <div className="marks">
-        <button className="mark a" onClick={onMarkA} disabled={busy}>
+        <button
+          className={aSet ? 'mark a' : 'mark a off'}
+          onClick={onMarkA}
+          disabled={busy}
+          aria-pressed={aSet}
+        >
           <b>A</b>
-          <span>début</span>
+          <span>{aSet ? 'début' : 'poser le début'}</span>
           <em>{fmtTime(start)}</em>
         </button>
-        <button className="mark b" onClick={onMarkB} disabled={busy}>
+        <button
+          className={bSet ? 'mark b' : 'mark b off'}
+          onClick={onMarkB}
+          disabled={busy}
+          aria-pressed={bSet}
+        >
           <b>B</b>
-          <span>fin</span>
+          <span>{bSet ? 'fin' : 'poser la fin'}</span>
           <em>{fmtTime(end)}</em>
         </button>
       </div>
