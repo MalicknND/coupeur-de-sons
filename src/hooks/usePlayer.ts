@@ -1,124 +1,143 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { renderBlock, resultLength, resultToSource, type Options } from '../lib/audio';
+import { resultToSource, sourceToResult, type Options } from '../lib/audio';
 import { getAudioContext } from '../lib/ctx';
-
-const CHUNK_S = 10; // durée d'un morceau rendu à la volée
-const AHEAD_S = 25; // on garde ~25 s planifiées d'avance
-
-export interface PlayerSource {
-  channels: Float32Array[];
-  sr: number;
-  duration: number;
-}
 
 /** Ce qu'on écoute : le fichier d'origine, ou le résultat de la coupe. */
 export type PlayTag = 'source' | 'result';
 
-interface Internals {
-  token: number;
-  nodes: AudioBufferSourceNode[];
-  timer: ReturnType<typeof setInterval> | null;
-  startedAt: number;
-  offset: number;
-  opts: Options | null;
-}
-
-/** Options qui rendent le fichier tel quel : sert à écouter l'original. */
-export function passthrough(duration: number): Options {
-  return { start: 0, end: duration, mode: 'keep', fadeIn: 0, fadeOut: 0, gain: 1 };
+interface Graph {
+  el: HTMLAudioElement;
+  gain: GainNode;
 }
 
 /**
- * Lecture par morceaux planifiés : aucune copie intégrale du fichier en
- * mémoire, même pour un fichier d'une heure. Le même chemin de rendu sert
- * pour l'original (options neutres) et pour le résultat.
+ * Lecture par un élément <audio>.
+ *
+ * Le navigateur gère le flux et le déplacement nativement : rien n'est décodé
+ * en mémoire, donc un fichier d'une heure se lit aussi bien qu'un extrait de
+ * dix secondes. Volume et fondus passent par un GainNode piloté image par
+ * image, et le mode « supprimer » saute la zone coupée pendant la lecture.
  */
-export function usePlayer(src: PlayerSource | null) {
+export function usePlayer(url: string | null, duration: number, o: Options) {
   const [tag, setTag] = useState<PlayTag | null>(null);
-  const ref = useRef<Internals>({
-    token: 0, nodes: [], timer: null, startedAt: 0, offset: 0, opts: null,
-  });
+  const graph = useRef<Graph | null>(null);
+  const raf = useRef(0);
+  const opts = useRef(o);
+  opts.current = o;
+  const mode = useRef<PlayTag>('source');
+
+  // Un nouveau fichier : on repart d'un élément neuf.
+  useEffect(() => {
+    graph.current = null;
+    setTag(null);
+    return () => {
+      cancelAnimationFrame(raf.current);
+    };
+  }, [url]);
 
   const stop = useCallback(() => {
-    const s = ref.current;
-    s.token++;
-    if (s.timer) {
-      clearInterval(s.timer);
-      s.timer = null;
-    }
-    for (const n of s.nodes) {
-      n.onended = null;
-      try {
-        n.stop();
-      } catch {
-        /* déjà arrêté */
-      }
-    }
-    s.nodes = [];
-    s.opts = null;
+    cancelAnimationFrame(raf.current);
+    const g = graph.current;
+    if (g) g.el.pause();
     setTag(null);
   }, []);
 
-  /** `from` est exprimé dans le temps de ce qu'on va jouer (original ou résultat). */
-  const play = useCallback(
-    (from: number, o: Options, which: PlayTag) => {
-      if (!src) return;
-      stop();
-      const ctx = getAudioContext();
-      const sr = src.sr;
-      const L = resultLength(src.channels[0].length, sr, o);
-      if (!L) return;
+  /** Crée l'élément et le graphe au premier geste : iOS l'exige. */
+  const ensure = useCallback((): Graph | null => {
+    if (graph.current) return graph.current;
+    if (!url) return null;
+    const ctx = getAudioContext();
+    const el = new Audio(url);
+    el.preload = 'auto';
+    el.crossOrigin = 'anonymous';
+    const gain = ctx.createGain();
+    // Un élément ne peut être relié qu'une fois ; on garde le graphe.
+    ctx.createMediaElementSource(el).connect(gain);
+    gain.connect(ctx.destination);
+    el.addEventListener('ended', () => {
+      cancelAnimationFrame(raf.current);
+      setTag(null);
+    });
+    graph.current = { el, gain };
+    return graph.current;
+  }, [url]);
 
-      // Demander la lecture à la fin (ou au-delà) ne doit pas jouer un seul
-      // échantillon : on repart du début, comme n'importe quel lecteur.
-      const fromIdx = Math.round(from * sr);
-      let next = fromIdx >= L - Math.round(0.1 * sr) ? 0 : Math.max(0, fromIdx);
-      const s = ref.current;
-      const token = ++s.token;
-      s.nodes = [];
-      s.opts = o;
-      s.startedAt = ctx.currentTime + 0.08;
-      s.offset = next / sr;
-      let when = s.startedAt;
+  const resultSecondsOf = (op: Options) => {
+    const a = Math.max(0, Math.min(duration, op.start));
+    const b = Math.max(a, Math.min(duration, op.end));
+    return op.mode === 'remove' ? duration - (b - a) : b - a;
+  };
 
-      const schedule = () => {
-        if (token !== s.token) return;
-        while (next < L && when - ctx.currentTime < AHEAD_S) {
-          const n = Math.min(CHUNK_S * sr, L - next);
-          const chans = renderBlock(src.channels, sr, o, next, n);
-          const ab = ctx.createBuffer(chans.length, n, sr);
-          chans.forEach((d, i) => ab.copyToChannel(d, i));
-          const node = ctx.createBufferSource();
-          node.buffer = ab;
-          node.connect(ctx.destination);
-          node.start(when);
-          s.nodes.push(node);
-          when += n / sr;
-          next += n;
-          if (next >= L) {
-            node.onended = () => {
-              if (token === s.token) stop();
-            };
-          }
+  /** Boucle de surveillance : bornes, saut de la zone coupée, fondus. */
+  const watch = useCallback(() => {
+    const g = graph.current;
+    if (!g) return;
+    const op = opts.current;
+    const el = g.el;
+
+    if (mode.current === 'result') {
+      const { start, end } = op;
+      if (op.mode === 'keep') {
+        if (el.currentTime >= end - 0.01) { stop(); return; }
+      } else {
+        // On ne lit pas la zone supprimée : on la saute.
+        if (el.currentTime >= start - 0.01 && el.currentTime < end - 0.01) {
+          if (end >= duration - 0.01) { stop(); return; }
+          el.currentTime = end;
         }
-      };
+      }
+      const total = resultSecondsOf(op);
+      const r = sourceToResult(el.currentTime, start, end, op.mode);
+      let f = op.gain ?? 1;
+      const fi = op.fadeIn ?? 0;
+      const fo = op.fadeOut ?? 0;
+      if (fi > 0 && r < fi) f *= r / fi;
+      if (fo > 0 && r > total - fo) f *= Math.max(0, (total - r) / fo);
+      g.gain.gain.value = f;
+    } else {
+      g.gain.gain.value = 1;
+    }
+    raf.current = requestAnimationFrame(watch);
+  }, [duration, stop]);
 
-      schedule();
-      s.timer = setInterval(schedule, 1000);
+  /** `from` est en temps du résultat pour 'result', en temps source pour 'source'. */
+  const play = useCallback(
+    (from: number, which: PlayTag) => {
+      const g = ensure();
+      if (!g) return;
+      const op = opts.current;
+      mode.current = which;
+
+      let at: number;
+      if (which === 'result') {
+        const total = resultSecondsOf(op);
+        if (total <= 0) return;
+        const r = from >= total - 0.05 ? 0 : Math.max(0, from);
+        at = resultToSource(r, op.start, op.end, op.mode);
+      } else {
+        at = from >= duration - 0.05 ? 0 : Math.max(0, from);
+      }
+
+      g.gain.gain.value = which === 'result' ? (op.gain ?? 1) : 1;
+      try {
+        g.el.currentTime = at;
+      } catch {
+        /* métadonnées pas encore prêtes */
+      }
+      void g.el.play().catch(() => setTag(null));
       setTag(which);
+      cancelAnimationFrame(raf.current);
+      raf.current = requestAnimationFrame(watch);
     },
-    [src, stop],
+    [ensure, duration, watch],
   );
 
-  /** Position courante, exprimée dans le temps du FICHIER D'ORIGINE. */
+  /** Position courante dans le fichier d'origine. */
   const getSourcePosition = useCallback(() => {
-    const s = ref.current;
-    if (!s.nodes.length || !s.opts || !src) return null;
-    const ctx = getAudioContext();
-    const total = resultLength(src.channels[0].length, src.sr, s.opts) / src.sr;
-    const t = Math.max(0, Math.min(total, s.offset + (ctx.currentTime - s.startedAt)));
-    return resultToSource(t, s.opts.start, s.opts.end, s.opts.mode);
-  }, [src]);
+    const g = graph.current;
+    if (!g || g.el.paused) return null;
+    return g.el.currentTime;
+  }, []);
 
   useEffect(() => stop, [stop]);
 

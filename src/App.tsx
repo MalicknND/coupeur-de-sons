@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  fmtSize, fmtTime, resultLength, sourceToResult, type Mode, type Options,
-} from './lib/audio';
+import { fmtSize, fmtTime, sourceToResult, type Mode, type Options } from './lib/audio';
 import {
   Cancelled, canShareFiles, estimateBytes, render, saveBlob, shareFile, type Format,
 } from './lib/exporter';
 import { useAudioSource } from './hooks/useAudioSource';
-import { passthrough, usePlayer } from './hooks/usePlayer';
+import { usePlayer } from './hooks/usePlayer';
 import { Dropzone } from './components/Dropzone';
 import { Tools } from './components/Tools';
 import { Waveform, MIN_SEL } from './components/Waveform';
@@ -22,7 +20,7 @@ interface Status {
 }
 
 export function App() {
-  const { source, loading, error, load, clear } = useAudioSource();
+  const { source, loading, progress: loadProgress, error, load, clear } = useAudioSource();
 
   const [start, setStart] = useState(0);
   const [end, setEnd] = useState(0);
@@ -52,9 +50,9 @@ export function App() {
     [start, end, mode, fadeIn, fadeOut, gain],
   );
 
-  const player = usePlayer(source);
+  const player = usePlayer(source?.url ?? null, source?.duration ?? 0, opts);
   const resultSeconds = source
-    ? resultLength(source.channels[0].length, source.sr, opts) / source.sr
+    ? (mode === 'remove' ? source.duration - (end - start) : end - start)
     : 0;
 
   // Nouveau fichier : on repart de zéro.
@@ -96,25 +94,23 @@ export function App() {
   const playSource = useCallback(() => {
     if (!source) return;
     if (player.tag === 'source') player.stop();
-    else player.play(cursor ?? 0, passthrough(source.duration), 'source');
+    else player.play(cursor ?? 0, 'source');
   }, [source, player, cursor]);
 
   const playResult = useCallback(() => {
     if (!source) return;
     if (player.tag === 'result') player.stop();
-    else player.play(cursor == null ? 0 : sourceToResult(cursor, start, end, mode), opts, 'result');
-  }, [source, player, cursor, start, end, mode, opts]);
+    else player.play(cursor == null ? 0 : sourceToResult(cursor, start, end, mode), 'result');
+  }, [source, player, cursor, start, end, mode]);
 
   const onSeek = useCallback(
     (t: number) => {
       setCursor(t);
       if (!source) return;
-      if (player.tag === 'source') player.play(t, passthrough(source.duration), 'source');
-      else if (player.tag === 'result') {
-        player.play(sourceToResult(t, start, end, mode), opts, 'result');
-      }
+      if (player.tag === 'source') player.play(t, 'source');
+      else if (player.tag === 'result') player.play(sourceToResult(t, start, end, mode), 'result');
     },
-    [source, player, start, end, mode, opts],
+    [source, player, start, end, mode],
   );
 
   /* ---------- Marquage A / B ---------- */
@@ -195,7 +191,7 @@ export function App() {
       setStatus({ text: '', kind: '' });
       try {
         const { blob, ext, mime } = await render(
-          source, opts, fmt, setProgress, () => cancel.current,
+          source.reader, source.duration, opts, fmt, setProgress, () => cancel.current,
         );
         const filename = `${source.name}-coupe.${ext}`;
         if (kind === 'share') {
@@ -238,7 +234,7 @@ export function App() {
   return (
     <div className="app">
       {!source ? (
-        <Dropzone onFile={load} loading={loading} error={error} />
+        <Dropzone onFile={load} loading={loading} progress={loadProgress} error={error} />
       ) : (
         <>
           <div className="card file">
@@ -246,7 +242,8 @@ export function App() {
               <div className="name" title={source.fileName}>{source.fileName}</div>
               <div className="sub">
                 {fmtTime(source.duration)} · {source.channelCount === 1 ? 'mono' : 'stéréo'} ·{' '}
-                {Math.round(source.sr / 1000)} kHz
+                {Math.round(source.sampleRate / 1000)} kHz
+                {source.ranged && ' · lecture par plage'}
               </div>
             </div>
             <button className="btn sm" onClick={clear}>Changer</button>
@@ -255,7 +252,7 @@ export function App() {
           <Tools active="trim" />
 
           <Waveform
-            channels={source.channels}
+            peaks={source.peaks}
             duration={source.duration}
             start={start}
             end={end}

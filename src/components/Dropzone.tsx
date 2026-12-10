@@ -4,13 +4,15 @@ import { IconAlert, IconLock, IconMusic } from './Icons';
 interface Props {
   onFile: (file: File) => void;
   loading: boolean;
+  /** Avancement du calcul de la forme d'onde, 0 à 1. */
+  progress: number;
   error: string;
 }
 
 const ACCEPT = 'audio/*,.mp3,.m4a,.wav,.ogg,.oga,.aac,.flac,.opus';
 const FORMATS = 'MP3, M4A, WAV, AAC, OGG, OPUS, FLAC';
 
-export function Dropzone({ onFile, loading, error }: Props) {
+export function Dropzone({ onFile, loading, progress, error }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
 
@@ -49,8 +51,8 @@ export function Dropzone({ onFile, loading, error }: Props) {
         <div className="ico">{error ? <IconAlert /> : <IconMusic />}</div>
         {loading ? (
           <>
-            <h2>Décodage…</h2>
-            <p>Un long fichier peut prendre un moment.</p>
+            <h2>Analyse du fichier… {Math.round(progress * 100)} %</h2>
+            <p>La forme d'onde se construit par tranches, sans charger tout le fichier.</p>
           </>
         ) : error ? (
           <>

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   computePeaks, renderBlock, resultLength, processChannels,
-  resultToSource, sourceToResult, toInt16, encodeWav, fmtTime,
+  resultToSource, sourceToResult, toInt16, encodeWav, fmtTime, shapeChunk, keptRanges,
 } from '../src/lib/audio.ts';
 import type { Options } from '../src/lib/audio.ts';
 
@@ -137,4 +137,33 @@ test('sourceToResult est bien l\'inverse de resultToSource', () => {
       assert.ok(Math.abs(back - r) < 1e-9, `${mode} r=${r} -> ${back}`);
     }
   }
+});
+
+test('shapeChunk donne le même résultat que le rendu complet', () => {
+  const ch = ramp();
+  const o: Options = { start: 1, end: 6, mode: 'keep', fadeIn: 1, fadeOut: 1, gain: 1.3 };
+  const full = processChannels(ch, SR, o)[0];
+  const L = full.length;
+  // on refait le même résultat en appliquant les effets bloc par bloc
+  const plain: Options = { ...o, fadeIn: 0, fadeOut: 0, gain: 1 };
+  const out = new Float32Array(L);
+  const BLOCK = 997; // taille volontairement non ronde
+  for (let a = 0; a < L; a += BLOCK) {
+    const n = Math.min(BLOCK, L - a);
+    const part = renderBlock(ch, SR, plain, a, n)[0];
+    shapeChunk(part, a, L, SR, o);
+    out.set(part, a);
+  }
+  for (let i = 0; i < L; i++) {
+    assert.ok(Math.abs(out[i] - full[i]) < 1e-6, `échantillon ${i}`);
+  }
+});
+
+test('keptRanges décrit les plages à conserver', () => {
+  assert.deepEqual(keptRanges(10, { start: 2, end: 5, mode: 'keep' }), [[2, 5]]);
+  assert.deepEqual(keptRanges(10, { start: 2, end: 5, mode: 'remove' }), [[0, 2], [5, 10]]);
+  assert.deepEqual(keptRanges(10, { start: 0, end: 5, mode: 'remove' }), [[5, 10]]);
+  assert.deepEqual(keptRanges(10, { start: 5, end: 10, mode: 'remove' }), [[0, 5]]);
+  assert.deepEqual(keptRanges(10, { start: 0, end: 10, mode: 'remove' }), []);
+  assert.deepEqual(keptRanges(10, { start: 4, end: 4, mode: 'keep' }), []);
 });

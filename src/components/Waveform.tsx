@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { computePeaks, fmtTime, type Mode } from '../lib/audio';
+import { fmtTime, type Mode } from '../lib/audio';
+import { PEAK_BINS } from '../lib/source';
 
 /* Valeurs imposées par la régie, en pixels CSS. */
 const BAR = 2;
@@ -25,7 +26,8 @@ const C = {
 };
 
 interface Props {
-  channels: Float32Array[];
+  /** Crêtes min/max précalculées à l'import : PEAK_BINS paires. */
+  peaks: Float32Array;
   duration: number;
   start: number;
   end: number;
@@ -44,7 +46,7 @@ type Grab =
   | { kind: 'maybe'; downX: number; downT: number; moved: boolean };
 
 export function Waveform({
-  channels, duration, start, end, mode, cursor, playing, disabled,
+  peaks: source, duration, start, end, mode, cursor, playing, disabled,
   getSourcePosition, onChange, onSeek,
 }: Props) {
   const boxRef = useRef<HTMLDivElement>(null);
@@ -68,10 +70,29 @@ export function Waveform({
 
   /** Une crête par barre : largeur disponible / pas de 3 px. */
   const bars = Math.max(1, Math.floor(box.w / (BAR + GAP)));
-  const peaks = useMemo(
-    () => (box.w > 0 ? computePeaks(channels, bars) : null),
-    [channels, bars, box.w],
-  );
+
+  /**
+   * Les crêtes sont calculées une fois à l'import, à résolution fixe. Ici on
+   * les regroupe à la largeur de l'écran — rien à recalculer sur le fichier.
+   */
+  const peaks = useMemo(() => {
+    if (box.w <= 0) return null;
+    const out = new Float32Array(bars * 2);
+    const per = PEAK_BINS / bars;
+    for (let i = 0; i < bars; i++) {
+      const a = Math.floor(i * per);
+      const b = Math.max(a + 1, Math.floor((i + 1) * per));
+      let mn = 1;
+      let mx = -1;
+      for (let j = a; j < b && j < PEAK_BINS; j++) {
+        if (source[2 * j] < mn) mn = source[2 * j];
+        if (source[2 * j + 1] > mx) mx = source[2 * j + 1];
+      }
+      out[2 * i] = mn > mx ? 0 : mn;
+      out[2 * i + 1] = mn > mx ? 0 : mx;
+    }
+    return out;
+  }, [source, bars, box.w]);
 
   const draw = useCallback(() => {
     const canvas = canvasRef.current;

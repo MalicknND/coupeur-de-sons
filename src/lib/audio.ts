@@ -107,6 +107,49 @@ export function renderBlock(
   });
 }
 
+/**
+ * Applique volume et fondus à un bloc déjà extrait, d'après sa position dans
+ * le résultat final. Séparé de renderBlock pour que le chemin « décodage par
+ * plage » (qui ne dispose pas de la source entière) puisse le réutiliser.
+ */
+export function shapeChunk(
+  chunk: Float32Array,
+  outputOffset: number,
+  totalLength: number,
+  sr: number,
+  o: Pick<Options, 'fadeIn' | 'fadeOut' | 'gain'>,
+): void {
+  const n = chunk.length;
+  const fi = Math.min(Math.round((o.fadeIn ?? 0) * sr), totalLength);
+  const fo = Math.min(Math.round((o.fadeOut ?? 0) * sr), totalLength);
+  const g = o.gain ?? 1;
+  if (fi > outputOffset) {
+    for (let i = 0; i < n && outputOffset + i < fi; i++) chunk[i] *= (outputOffset + i) / fi;
+  }
+  if (fo > 0 && outputOffset + n > totalLength - fo) {
+    for (let i = Math.max(0, totalLength - fo - outputOffset); i < n; i++) {
+      chunk[i] *= (totalLength - 1 - (outputOffset + i)) / fo;
+    }
+  }
+  if (g !== 1) for (let i = 0; i < n; i++) chunk[i] *= g;
+}
+
+/**
+ * Les plages de la source à conserver, dans l'ordre. En mode « garder » il n'y
+ * en a qu'une ; en mode « supprimer », celle d'avant et celle d'après la coupe.
+ */
+export function keptRanges(duration: number, o: Options): Array<[number, number]> {
+  const a = Math.max(0, Math.min(duration, o.start));
+  const b = Math.max(a, Math.min(duration, o.end));
+  if (o.mode === 'remove') {
+    const out: Array<[number, number]> = [];
+    if (a > 0) out.push([0, a]);
+    if (b < duration) out.push([b, duration]);
+    return out;
+  }
+  return b > a ? [[a, b]] : [];
+}
+
 /** Version « tout d'un coup » : fichiers courts et export WAV uniquement. */
 export function processChannels(channels: Channels, sr: number, o: Options): Samples[] {
   const L = resultLength(channels[0].length, sr, o);

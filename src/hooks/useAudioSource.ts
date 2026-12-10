@@ -1,63 +1,112 @@
-import { useCallback, useState } from 'react';
-import { computePeaks } from '../lib/audio';
+import { useCallback, useRef, useState } from 'react';
+import { fmtTime } from '../lib/audio';
 import { getAudioContext } from '../lib/ctx';
+import { estimatePcmBytes, maxDurationSeconds, PCM_BUDGET_BYTES, probeDuration } from '../lib/probe';
+import {
+  computeFilePeaks, makePeakContext, makeReader, PEAK_BINS, type PcmReader,
+} from '../lib/source';
+
+/** Tranche décodée d'un coup pendant le calcul des crêtes. */
+const PEAK_CHUNK_S = 60;
 
 export interface AudioSource {
-  channels: Float32Array[];
-  sr: number;
+  /** Pour l'élément <audio> : lecture et déplacement natifs, sans décodage. */
+  url: string;
   duration: number;
-  /** Nom sans extension, pour nommer l'export. */
+  /** Crêtes min/max précalculées, PEAK_BINS paires. */
+  peaks: Float32Array;
+  /** Lecture du PCM par plage, pour l'export. */
+  reader: PcmReader;
+  sampleRate: number;
+  channelCount: number;
+  /** Vrai si la lecture se fait par découpe : mémoire bornée. */
+  ranged: boolean;
   name: string;
   fileName: string;
-  channelCount: number;
-}
-
-/** decodeAudioData : forme callback, acceptée aussi par les vieux Safari. */
-function decode(ctx: AudioContext, data: ArrayBuffer): Promise<AudioBuffer> {
-  return new Promise((resolve, reject) => {
-    const p = ctx.decodeAudioData(data, resolve, reject);
-    if (p && typeof p.then === 'function') p.then(resolve, reject);
-  });
 }
 
 export function useAudioSource() {
   const [source, setSource] = useState<AudioSource | null>(null);
   const [loading, setLoading] = useState(false);
+  const [progress, setProgress] = useState(0);
   const [error, setError] = useState('');
+  const urlRef = useRef<string | null>(null);
 
-  const load = useCallback(async (file: File) => {
-    setLoading(true);
-    setError('');
-    try {
-      const buf = await decode(getAudioContext(), await file.arrayBuffer());
-      const channels: Float32Array[] = [];
-      for (let c = 0; c < buf.numberOfChannels; c++) channels.push(buf.getChannelData(c));
-      setSource({
-        channels,
-        sr: buf.sampleRate,
-        duration: buf.duration,
-        name: file.name.replace(/\.[^.]+$/, '') || 'audio',
-        fileName: file.name,
-        channelCount: buf.numberOfChannels,
-      });
-    } catch {
-      setError("Impossible de lire ce fichier. Essaie un MP3, M4A ou WAV.");
-      setSource(null);
-    } finally {
-      setLoading(false);
+  const revoke = useCallback(() => {
+    if (urlRef.current) {
+      URL.revokeObjectURL(urlRef.current);
+      urlRef.current = null;
     }
   }, []);
 
+  const load = useCallback(async (file: File) => {
+    setLoading(true);
+    setProgress(0);
+    setError('');
+    revoke();
+    try {
+      const ctx = getAudioContext();
+      const duration = await probeDuration(file).catch(() => 0);
+      if (!(duration > 0)) {
+        setError('Impossible de lire la durée de ce fichier. Essaie un MP3, M4A ou WAV.');
+        setSource(null);
+        return;
+      }
+
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const peakCtx = makePeakContext(ctx);
+      const { reader, index } = await makeReader(bytes, peakCtx, duration);
+
+      // Sans découpe possible, tout le fichier est décodé d'un coup : on
+      // refuse au-delà du budget plutôt que de laisser tomber l'onglet.
+      if (!reader.ranged && estimatePcmBytes(duration, reader.sampleRate, reader.channels)
+          > PCM_BUDGET_BYTES) {
+        const go = (estimatePcmBytes(duration, reader.sampleRate, reader.channels) / 1024 ** 3)
+          .toFixed(1).replace('.', ',');
+        setError(
+          `Ce format ne peut être décodé que d'un seul tenant : ${go} Go pour `
+          + `${fmtTime(duration)}, ce que l'appareil ne tiendra pas. `
+          + `Limite pour ce format : ${fmtTime(maxDurationSeconds(reader.sampleRate))}. `
+          + `En MP3, la durée n'est pas limitée.`,
+        );
+        setSource(null);
+        return;
+      }
+
+      const peaks = await computeFilePeaks(reader, PEAK_BINS, PEAK_CHUNK_S, setProgress);
+
+      // Les crêtes sont calculées à bas taux ; l'export, lui, veut le taux normal.
+      const exportReader = index
+        ? (await makeReader(bytes, ctx, duration)).reader
+        : reader;
+
+      const url = URL.createObjectURL(file);
+      urlRef.current = url;
+      setSource({
+        url,
+        duration,
+        peaks,
+        reader: exportReader,
+        sampleRate: index ? index.sampleRate : reader.sampleRate,
+        channelCount: index ? index.channels : reader.channels,
+        ranged: exportReader.ranged,
+        name: file.name.replace(/\.[^.]+$/, '') || 'audio',
+        fileName: file.name,
+      });
+    } catch {
+      setError('Impossible de lire ce fichier. Essaie un MP3, M4A ou WAV.');
+      setSource(null);
+    } finally {
+      setLoading(false);
+      setProgress(0);
+    }
+  }, [revoke]);
+
   const clear = useCallback(() => {
+    revoke();
     setSource(null);
     setError('');
-  }, []);
+  }, [revoke]);
 
-  /** Crêtes pour la forme d'onde, calculées à la largeur demandée. */
-  const peaksFor = useCallback(
-    (width: number) => (source ? computePeaks(source.channels, width) : null),
-    [source],
-  );
-
-  return { source, loading, error, load, clear, peaksFor };
+  return { source, loading, progress, error, load, clear };
 }

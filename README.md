@@ -94,6 +94,42 @@ legacy/             version vanilla d'origine, conservée en secours
   ligne, encodeur compris.
 - **MP3 par défaut.** WAV proposé seulement en dessous de 5 min (≈ 50 Mo/min).
 
+## Fichiers longs
+
+`decodeAudioData` décompresse **tout** le fichier en Float32 : une heure en
+stéréo pèse environ 1,4 Go, mesuré à 1 396 Mo. Un Mac encaisse, un iPhone non —
+Safari tuait l'onglet à l'import.
+
+Le fichier n'est donc plus jamais décodé d'un seul tenant.
+
+| | avant | après |
+| --- | --- | --- |
+| Import d'un fichier de 69 min | 1 396 Mo | **137 Mo de pic** |
+| Durée de l'import | 13,7 s | 9,7 s |
+| Export d'un extrait de 2 min | — | 8,3 s |
+
+Trois mécanismes y concourent :
+
+1. **Durée** lue par un élément `<audio>` : ~100 ms, aucune allocation.
+2. **Forme d'onde** calculée par tranches de 60 s décodées à 4 kHz dans un
+   `OfflineAudioContext`, chaque tranche libérée aussitôt. La résolution est
+   fixe (`PEAK_BINS`), indépendante de la largeur de l'écran.
+3. **Lecture** confiée au même élément `<audio>` : le navigateur gère flux et
+   déplacement nativement, donc une heure se lit comme dix secondes. Volume et
+   fondus passent par un `GainNode` piloté image par image, et le mode
+   « supprimer » saute la zone coupée pendant la lecture.
+
+L'export décode uniquement les plages conservées, par morceaux de 30 s
+(`src/lib/exporter.ts`). Pour un MP3, `src/lib/mp3.ts` indexe les trames afin
+de découper le fichier sur une frontière valide ; une tranche découpée perd
+l'étiquette LAME qui fait retirer les échantillons d'amorçage, d'où la
+correction `decodeDelay()` de `1105 + samplesPerFrame`.
+
+`src/lib/source.ts` masque tout cela derrière `PcmReader.read(from, to)`, avec
+deux implémentations : par découpe pour le MP3, depuis un tampon unique pour
+les autres formats. Ces derniers restent plafonnés par le garde-fou de
+`src/lib/probe.ts`, faute de pouvoir être découpés.
+
 ## Mesures
 
 Encodage MP3 128 kbps mesuré à **~16× le temps réel** sur un Linux x86.
@@ -110,6 +146,12 @@ Un téléphone est sensiblement plus lent — à mesurer sur l'appareil.
 - Scénario A/B de bout en bout : lecture de l'original, A posé à 3,0 s, B à 7,1 s,
   lecture jamais interrompue entre les deux, résultat 4,1 s cohérent ; rattrapage de
   B avant A et de A après B ; arrêt de l'aperçu au changement de mode.
+- Fichier de 69 min (48 kHz, stéréo) importé et exporté sous Chromium :
+  pic de 137 Mo, aucune erreur console, taux réel du fichier correctement lu.
+- Justesse de l'export découpé, par corrélation contre l'original : **1,0000**
+  en mode garder, et de part et d'autre du raccord en mode supprimer. Les
+  ±25 ms résiduels sont le remplissage de trame inhérent à l'encodage MP3.
+- Chemin de repli (WAV, sans découpe) : scénario A/B complet et hors ligne.
 - Interface refaite d'après la régie, comparée écran par écran aux maquettes :
   accueil, édition, encodage en cours, sélection vide.
 - Hors ligne : service worker actif au scope `/coupeur-de-sons/`, 10 entrées en cache
@@ -121,7 +163,11 @@ Un téléphone est sensiblement plus lent — à mesurer sur l'appareil.
 
 ## Pas encore vérifié
 
-- Aucun test sur un vrai téléphone, ni sur Safari / iOS.
+- Rien n'a encore été rejoué sur iPhone depuis le passage à la lecture par
+  plage : les mesures ci-dessus viennent de Chromium.
+- Safari n'honore pas toujours le taux demandé pour un `OfflineAudioContext` ;
+  `makePeakContext` se rabat alors sur le contexte normal, ce qui rend les
+  tranches plus lourdes sans les rendre ingérables. Non vérifié sur l'appareil.
 - Installation PWA et rendu du partage dans WhatsApp non testés.
 - Temps d'encodage d'un fichier long sur mobile non mesuré.
 - Aucun déploiement Vercel effectué : les en-têtes de `vercel.json` ne sont pas vérifiés.
