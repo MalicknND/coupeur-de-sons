@@ -77,6 +77,19 @@ function readHeader(b: Uint8Array, i: number): Header | null {
   return { length, samples, rate, channels };
 }
 
+/** Les trames suivantes existent-elles, avec les mêmes paramètres ? */
+const CHAIN = 5;
+function chainFollows(b: Uint8Array, at: number, first: Header): boolean {
+  let j = at + first.length;
+  for (let k = 0; k < CHAIN; k++) {
+    if (j + 4 > b.length) return k > 0; // fin de fichier : on a déjà confirmé au moins une trame
+    const h = readHeader(b, j);
+    if (!h || h.rate !== first.rate || h.samples !== first.samples || h.channels !== first.channels) return false;
+    j += h.length;
+  }
+  return true;
+}
+
 /**
  * Parcourt le fichier et relève chaque trame. Aucun décodage : on ne lit que
  * les quatre octets d'en-tête puis on saute à la trame suivante.
@@ -100,9 +113,22 @@ export function indexMp3(bytes: Uint8Array): Mp3Index | null {
       continue;
     }
     if (!rate) {
+      // Quatre octets qui ressemblent à un en-tête ne font pas une trame : une
+      // étiquette mal formée ou des octets parasites en contiennent souvent. On ne
+      // se verrouille que sur un en-tête suivi d'une vraie chaîne de trames.
+      if (!chainFollows(bytes, i, h)) {
+        i++;
+        if (++resyncs > 1 << 20) return null;
+        continue;
+      }
       rate = h.rate;
       channels = h.channels;
       samplesPerFrame = h.samples;
+    } else if (h.rate !== rate || h.samples !== samplesPerFrame || h.channels !== channels) {
+      // Un flux garde ses paramètres : une trame qui en change est un faux positif.
+      i++;
+      if (++resyncs > 1 << 20) return null;
+      continue;
     }
     frames.push({ offset: i, sample });
     sample += h.samples;

@@ -129,3 +129,40 @@ test('le retard d\'amorçage suit la taille de trame', () => {
   assert.equal(v1.samplesPerFrame, 1152);
   assert.equal(decodeDelay(v1), 2257, 'MPEG1 : 1105 + 1152, mesuré contre ffmpeg');
 });
+
+test('ignore de faux en-têtes avant les vraies trames (ID3 de taille 0 suivi d\'octets parasites)', () => {
+  const real = build(60, 128, 44100);
+  // Étiquette ID3 qui annonce une taille nulle, puis des octets parasites dont
+  // une suite ff e3 78 f0 : un en-tête MPEG 2.5 valide à 8 kHz, mono, relevé
+  // dans un vrai fichier. Le prendre pour une trame décale tout l'index.
+  const junk = new Uint8Array([
+    0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 0, 0,
+    0xc6, 0xb4, 0x00, 0x94, 0xfb, 0x11, 0x44, 0x01, 0x91, 0x68, 0x01, 0xf0,
+    0xe2, 0x2c, 0x72, 0x12, 0xff, 0xe3, 0x78, 0xf0, 0x2f, 0x91, 0x00, 0x00,
+  ]);
+  const file = new Uint8Array(junk.length + real.length);
+  file.set(junk, 0);
+  file.set(real, junk.length);
+  const idx = indexMp3(file);
+  assert.ok(idx);
+  assert.equal(idx.sampleRate, 44100);
+  assert.equal(idx.channels, 2);
+  assert.equal(idx.samplesPerFrame, 1152);
+  assert.equal(idx.frames.length, 60);
+  assert.equal(idx.frames[0].offset, junk.length);
+});
+
+test('une trame aux paramètres différents au milieu du flux est ignorée', () => {
+  const a = build(30, 128, 44100);
+  const stray = new Uint8Array(header(64, 48000, 0, true)); // faux positif isolé
+  const b = build(30, 128, 44100);
+  const file = new Uint8Array(a.length + stray.length + b.length);
+  file.set(a, 0);
+  file.set(stray, a.length);
+  file.set(b, a.length + stray.length);
+  const idx = indexMp3(file);
+  assert.ok(idx);
+  assert.equal(idx.sampleRate, 44100);
+  assert.equal(idx.channels, 2);
+  assert.equal(idx.frames.length, 60);
+});

@@ -28,6 +28,8 @@ export interface PcmReader {
 
 /** En dessous, on ne découpe plus : un morceau si court qui échoue est une vraie erreur. */
 const MIN_SPLIT_S = 2;
+/** On ne descend pas plus bas : 30 s → 15 s → 7,5 s. Au-delà, c'est une vraie erreur. */
+const MAX_SPLIT_DEPTH = 2;
 /** Fin de bloc faite de zéros exacts au-delà de cette durée : décodage suspect. */
 const ZERO_TAIL_S = 1;
 
@@ -67,7 +69,7 @@ class Mp3Reader implements PcmReader {
     return this.ctx.sampleRate;
   }
 
-  async read(from: number, to: number): Promise<Float32Array[]> {
+  async read(from: number, to: number, depth = 0): Promise<Float32Array[]> {
     const a = Math.max(0, Math.min(this.duration, from));
     const b = Math.max(a, Math.min(this.duration, to));
     const slice = sliceRange(this.bytes, this.idx, a, b);
@@ -100,10 +102,10 @@ class Mp3Reader implements PcmReader {
     const atEnd = b >= this.duration - 0.5;
     const short = missing > Math.round(0.15 * sr) && !atEnd;
     const zeroTail = trailingZeros(out) > Math.round(ZERO_TAIL_S * sr);
-    if ((short || zeroTail) && b - a > MIN_SPLIT_S) {
+    if ((short || zeroTail) && b - a > MIN_SPLIT_S && depth < MAX_SPLIT_DEPTH) {
       const mid = (a + b) / 2;
-      const left = await this.read(a, mid);
-      const right = await this.read(mid, b);
+      const left = await this.read(a, mid, depth + 1);
+      const right = await this.read(mid, b, depth + 1);
       return left.map((l, c) => {
         const o = new Float32Array(l.length + right[c].length);
         o.set(l, 0);
