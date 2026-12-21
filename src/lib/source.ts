@@ -26,6 +26,21 @@ export interface PcmReader {
 
 /* ---------- MP3 : découpe puis décodage ---------- */
 
+/** En dessous, on ne découpe plus : un morceau si court qui échoue est une vraie erreur. */
+const MIN_SPLIT_S = 2;
+/** Fin de bloc faite de zéros exacts au-delà de cette durée : décodage suspect. */
+const ZERO_TAIL_S = 1;
+
+function trailingZeros(chans: Float32Array[]): number {
+  let n = Infinity;
+  for (const ch of chans) {
+    let i = ch.length;
+    while (i > 0 && ch[i - 1] === 0) i--;
+    n = Math.min(n, ch.length - i);
+  }
+  return n === Infinity ? 0 : n;
+}
+
 class Mp3Reader implements PcmReader {
   readonly ranged = true;
   readonly fileSampleRate: number;
@@ -36,7 +51,10 @@ class Mp3Reader implements PcmReader {
   private idx: Mp3Index;
   private ctx: BaseAudioContext;
 
-  constructor(bytes: Uint8Array, idx: Mp3Index, ctx: BaseAudioContext, duration: number) {
+  private strict: boolean;
+
+  constructor(bytes: Uint8Array, idx: Mp3Index, ctx: BaseAudioContext, duration: number, strict = false) {
+    this.strict = strict;
     this.bytes = bytes;
     this.idx = idx;
     this.ctx = ctx;
@@ -63,7 +81,8 @@ class Mp3Reader implements PcmReader {
     const sr = buf.sampleRate;
     const delay = decodeDelay(this.idx) * (sr / this.idx.sampleRate);
     const start = Math.round((a - slice.startTime) * sr + delay);
-    const count = Math.max(0, Math.min(Math.round((b - a) * sr), buf.length - start));
+    const need = Math.round((b - a) * sr);
+    const count = Math.max(0, Math.min(need, buf.length - start));
 
     const out: Float32Array[] = [];
     for (let c = 0; c < buf.numberOfChannels; c++) {
@@ -72,6 +91,27 @@ class Mp3Reader implements PcmReader {
       if (count > 0 && start >= 0) dst.set(src.subarray(start, start + count), 0);
       out.push(dst);
     }
+    // Certains navigateurs (Safari) rendent un décodage tronqué sans erreur : le
+    // reste du bloc serait alors du silence dans le fichier exporté. On le détecte
+    // (tampon trop court, ou fin de bloc faite de zéros exacts) et on relit en
+    // morceaux plus courts plutôt que de livrer un trou. Un vrai silence numérique
+    // reste silencieux à la relecture : il est alors gardé tel quel.
+    const missing = need - count;
+    const atEnd = b >= this.duration - 0.5;
+    const short = missing > Math.round(0.15 * sr) && !atEnd;
+    const zeroTail = trailingZeros(out) > Math.round(ZERO_TAIL_S * sr);
+    if ((short || zeroTail) && b - a > MIN_SPLIT_S) {
+      const mid = (a + b) / 2;
+      const left = await this.read(a, mid);
+      const right = await this.read(mid, b);
+      return left.map((l, c) => {
+        const o = new Float32Array(l.length + right[c].length);
+        o.set(l, 0);
+        o.set(right[c], l.length);
+        return o;
+      });
+    }
+    if (short && this.strict) throw new Error(`Décodage incomplet vers ${a.toFixed(1)} s`);
     return out;
   }
 }
@@ -119,8 +159,9 @@ export function createMp3Reader(
   idx: Mp3Index,
   ctx: BaseAudioContext,
   duration: number,
+  strict = false,
 ): PcmReader {
-  return new Mp3Reader(bytes, idx, ctx, Math.min(duration, idx.duration));
+  return new Mp3Reader(bytes, idx, ctx, Math.min(duration, idx.duration), strict);
 }
 
 /**

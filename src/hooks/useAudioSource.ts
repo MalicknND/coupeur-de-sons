@@ -66,7 +66,7 @@ export function useAudioSource() {
         // veut le taux normal. Deux lecteurs, deux contextes, jamais mélangés.
         const peakReader = createMp3Reader(bytes, index, makePeakContext(ctx), duration);
         peaks = await computeFilePeaks(peakReader, PEAK_BINS, PEAK_CHUNK_S, setProgress);
-        reader = createMp3Reader(bytes, index, ctx, duration);
+        reader = createMp3Reader(bytes, index, ctx, duration, true);
       } else {
         // Format non découpable : un seul décodage, au taux normal, qui sert
         // aux crêtes comme à l'export. D'où le plafond.
