@@ -43,6 +43,7 @@ interface Props {
 
 type Grab =
   | { kind: 'handle'; which: 'start' | 'end' }
+  | { kind: 'head'; last: number }
   | { kind: 'maybe'; downX: number; downT: number; moved: boolean };
 
 export function Waveform({
@@ -192,6 +193,20 @@ export function Waveform({
     const dA = Math.abs(t - start) * k;
     const dB = Math.abs(t - end) * k;
     e.currentTarget.setPointerCapture(e.pointerId);
+    // Tête de lecture : on la saisit par son point (au milieu), ou par son trait
+    // quand aucune poignée n'est à portée. Le point l'emporte sur une poignée
+    // posée au même endroit, sinon elle serait inaccessible au début du fichier.
+    const pos = (playing ? getSourcePosition() : null) ?? cursor;
+    if (pos != null) {
+      const r = e.currentTarget.getBoundingClientRect();
+      const dHead = Math.abs(t - pos) * k;
+      const onDot = Math.abs(e.clientY - r.top - r.height / 2) <= 24;
+      if (dHead <= GRAB_PX / 2 && (onDot || Math.min(dA, dB) > GRAB_PX)) {
+        grab.current = { kind: 'head', last: performance.now() };
+        onSeek(t);
+        return;
+      }
+    }
     if (Math.min(dA, dB) <= GRAB_PX) {
       const which = dA <= dB ? 'start' : 'end';
       grab.current = { kind: 'handle', which };
@@ -205,6 +220,14 @@ export function Waveform({
     const gr = grab.current;
     if (!gr) return;
     const t = timeAt(e.clientX);
+    if (gr.kind === 'head') {
+      const now = performance.now();
+      if (now - gr.last >= 60) { // on ne harcèle pas l'élément audio
+        gr.last = now;
+        onSeek(t);
+      }
+      return;
+    }
     if (gr.kind === 'handle') {
       if (gr.which === 'start') onChange(Math.max(0, Math.min(t, end - MIN_SEL)), end);
       else onChange(start, Math.min(duration, Math.max(t, start + MIN_SEL)));
@@ -221,7 +244,8 @@ export function Waveform({
     const gr = grab.current;
     grab.current = null;
     setHeld(null);
-    if (gr && gr.kind === 'maybe' && !gr.moved) onSeek(timeAt(e.clientX));
+    if (gr && gr.kind === 'head') onSeek(timeAt(e.clientX));
+    else if (gr && gr.kind === 'maybe' && !gr.moved) onSeek(timeAt(e.clientX));
   };
 
   return (
@@ -234,7 +258,7 @@ export function Waveform({
         onPointerUp={release}
         onPointerCancel={() => { grab.current = null; setHeld(null); }}
         role="application"
-        aria-label="Forme d'onde : glisse les poignées A et B, touche pour placer la lecture"
+        aria-label="Forme d'onde : glisse les poignées A et B, touche pour placer la lecture, ou glisse le point vert"
       >
         <canvas
           ref={canvasRef}
